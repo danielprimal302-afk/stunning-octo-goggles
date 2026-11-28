@@ -4,7 +4,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Primal Email Extractor</title>
+<title>PRIMAL EMAIL EXTRACTOR</title>
 
 <style>
 :root{
@@ -15,6 +15,7 @@
 --muted:#94a3b8;
 --accent:#6d8cff;
 --green:#28c58a;
+--orange:#f6b75c;
 }
 *{box-sizing:border-box}
 body{
@@ -36,7 +37,7 @@ border-radius:14px;padding:22px;margin-bottom:20px
 h2{font-size:17px;margin-top:0}
 h3{font-size:15px}
 .upload-area{
-border:2px dashed #405273;border-radius:12px;
+display:block;border:2px dashed #405273;border-radius:12px;
 padding:35px 15px;text-align:center;cursor:pointer
 }
 .upload-area:hover{border-color:var(--accent)}
@@ -72,7 +73,7 @@ padding:20px;border-radius:12px
 .stat small{color:var(--muted)}
 .green{color:var(--green)}
 .blue{color:#8da7ff}
-.orange{color:#f6b75c}
+.orange{color:var(--orange)}
 .controls{
 display:grid;grid-template-columns:repeat(3,1fr);
 gap:12px;margin-bottom:18px
@@ -99,7 +100,7 @@ font-size:11px;background:#253550
 }
 .business{color:#80b5ff}
 .free{color:#42d9a0}
-.unknown{color:#f6b75c}
+.unknown{color:var(--orange)}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:15px}
 .status{color:var(--green);font-size:13px;margin-top:15px}
 .empty{text-align:center;color:var(--muted);padding:35px}
@@ -110,6 +111,16 @@ padding:17px;border-radius:10px;margin-bottom:12px
 }
 .segment-number{color:#8da7ff;font-weight:bold}
 .segment-card small{color:var(--muted)}
+.copy-status{
+display:inline-block;padding:6px 10px;
+border-radius:20px;font-size:11px;font-weight:bold
+}
+.copied{background:#123c32;color:#42d9a0}
+.not-copied{background:#46351b;color:#f6b75c}
+.storage-status{
+font-size:12px;color:var(--muted);
+margin-top:12px
+}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 @media(max-width:750px){
 .stats{grid-template-columns:repeat(2,1fr)}
@@ -132,15 +143,13 @@ CSV extraction · Email classification · Country segmentation · Batch manageme
 <button class="secondary" onclick="resetApp()">Reset App</button>
 </header>
 
-<!-- UPLOAD -->
-
 <section class="panel">
 <h2>Upload your CSV file</h2>
 
 <label class="upload-area" for="csvFile">
 <div style="font-size:35px">📂</div>
 <strong>Click to upload your CSV file</strong>
-<p>Upload CSV containing email addresses, domains, countries or business information.</p>
+<p>Upload a CSV containing email addresses, domains, countries or business information.</p>
 <span class="tag">CSV FILE</span>
 </label>
 
@@ -148,11 +157,12 @@ CSV extraction · Email classification · Country segmentation · Batch manageme
 
 <p id="fileName" class="subtitle">No file uploaded yet.</p>
 <p id="status" class="status"></p>
+<p id="storageStatus" class="storage-status">
+Your data will be saved automatically in this browser.
+</p>
 </section>
 
 <div id="dashboard" class="hidden">
-
-<!-- STATISTICS -->
 
 <div class="stats">
 <div class="stat">
@@ -173,12 +183,10 @@ CSV extraction · Email classification · Country segmentation · Batch manageme
 </div>
 </div>
 
-<!-- FILTERS -->
-
 <section class="panel">
 <h2>Country identification and filters</h2>
 <p class="subtitle">
-Country information is taken from your CSV. Missing values are classified as Unknown.
+Country information comes only from your selected CSV column. Missing values become Unknown.
 </p>
 
 <div class="controls">
@@ -202,8 +210,6 @@ Country information is taken from your CSV. Missing values are classified as Unk
 
 <button onclick="reprocess()">Apply country selection</button>
 </section>
-
-<!-- TABS -->
 
 <section class="panel">
 
@@ -299,14 +305,13 @@ Download filtered emails
 <div id="segments" class="hidden">
 <h2>Email Batch Segmentation</h2>
 <p class="subtitle">
-Divide your extracted emails into numbered batches.
-Apply your preferred country and email category filters.
+Create numbered batches and track which ones you have copied.
 </p>
 
 <div class="controls">
 <div>
 <label>Emails per segment</label>
-<input type="number" id="batchSize" min="1" max="100000" step="1" value="200">
+<input type="number" id="batchSize" min="1" max="100000" value="200">
 </div>
 
 <div>
@@ -336,15 +341,12 @@ Apply your preferred country and email category filters.
 
 <div id="segmentDownloadArea" class="hidden">
 <hr style="border-color:var(--border);margin:25px 0">
-
 <h3>Copy your email segments</h3>
-
 <div class="actions">
 <button onclick="copyAllEmails()">Copy All Emails</button>
 </div>
-
 <p class="subtitle">
-Each segment has its own copy button. Emails are copied one per line.
+Copying a segment changes its status to Copied. Copy history is saved automatically.
 </p>
 </div>
 </div>
@@ -353,7 +355,7 @@ Each segment has its own copy button. Emails are copied one per line.
 
 <div id="downloads" class="hidden">
 <h2>Export your data</h2>
-<p class="subtitle">Download your extracted information in CSV format.</p>
+<p class="subtitle">Download extracted information in CSV format.</p>
 
 <div class="actions">
 <button onclick="downloadEmails(emails,'all_unique_emails.csv')">All unique emails</button>
@@ -374,18 +376,19 @@ Each segment has its own copy button. Emails are copied one per line.
 </section>
 </div>
 
-<footer>PRIMAL EMAIL EXTRACTOR · VERSION 3.0</footer>
+<footer>PRIMAL EMAIL EXTRACTOR · VERSION 4.0</footer>
 </div>
 
 <script>
 
-// GLOBAL DATA
+const STORAGE_KEY="primal_email_extractor_v4";
 
 let rawRows=[];
 let headers=[];
 let emails=[];
 let domains=[];
 let segments=[];
+let currentFileName="Saved CSV data";
 
 const FREE_PROVIDERS=new Set([
 "gmail.com","googlemail.com","yahoo.com","yahoo.co.uk",
@@ -395,10 +398,126 @@ const FREE_PROVIDERS=new Set([
 "mail.com","yandex.com","zoho.com"
 ]);
 
+// -------------------------
+// AUTOMATIC LOCAL STORAGE
+// -------------------------
+
+function saveState(){
+try{
+const data={
+rawRows,
+headers,
+currentFileName,
+countryColumn:document.getElementById("countryColumn").value,
+searchInput:document.getElementById("searchInput").value,
+typeFilter:document.getElementById("typeFilter").value,
+countryFilter:document.getElementById("countryFilter").value,
+batchSize:document.getElementById("batchSize").value,
+segmentCountry:document.getElementById("segmentCountry").value,
+segmentType:document.getElementById("segmentType").value,
+segments:segments.map(s=>({
+number:s.number,
+emails:s.emails.map(e=>e.email),
+copied:!!s.copied,
+copiedAt:s.copiedAt||null
+}))
+};
+
+localStorage.setItem(STORAGE_KEY,JSON.stringify(data));
+
+document.getElementById("storageStatus").textContent=
+"✓ Data saved automatically in this browser.";
+return true;
+
+}catch(error){
+document.getElementById("storageStatus").textContent=
+"Warning: Browser storage is full or unavailable. Export your data as a backup.";
+return false;
+}
+}
+
+function loadState(){
+try{
+const saved=localStorage.getItem(STORAGE_KEY);
+if(!saved)return false;
+
+const data=JSON.parse(saved);
+
+if(!Array.isArray(data.rawRows)||!Array.isArray(data.headers)){
+return false;
+}
+
+rawRows=data.rawRows;
+headers=data.headers;
+currentFileName=data.currentFileName||"Saved CSV data";
+
+setupCountryColumn();
+
+document.getElementById("countryColumn").value=
+data.countryColumn??"-1";
+
+document.getElementById("searchInput").value=
+data.searchInput||"";
+
+document.getElementById("typeFilter").value=
+data.typeFilter||"All";
+
+document.getElementById("batchSize").value=
+data.batchSize||200;
+
+reprocess(false);
+
+document.getElementById("countryFilter").value=
+data.countryFilter||"All";
+
+document.getElementById("segmentCountry").value=
+data.segmentCountry||"All";
+
+document.getElementById("segmentType").value=
+data.segmentType||"All";
+
+if(Array.isArray(data.segments)){
+segments=data.segments.map(s=>({
+number:s.number,
+emails:(s.emails||[]).map(email=>
+emails.find(e=>e.email===email)
+).filter(Boolean),
+copied:!!s.copied,
+copiedAt:s.copiedAt||null
+})).filter(s=>s.emails.length>0);
+
+if(segments.length)renderSegments();
+}
+
+renderEmails();
+
+document.getElementById("fileName").textContent=
+currentFileName+" · Restored saved data";
+
+document.getElementById("dashboard").classList.remove("hidden");
+
+document.getElementById("status").textContent=
+"Your previous email list has been restored.";
+
+document.getElementById("storageStatus").textContent=
+"✓ Saved data restored from this browser.";
+
+return true;
+
+}catch(error){
+document.getElementById("storageStatus").textContent=
+"Could not restore saved data. You may need to upload your CSV again.";
+return false;
+}
+}
+
+// -------------------------
 // CSV PARSER
+// -------------------------
 
 function parseCSV(text){
 text=text.replace(/^\uFEFF/,"");
+
 let rows=[],row=[],field="",quoted=false;
 
 for(let i=0;i<text.length;i++){
@@ -427,10 +546,13 @@ field+=c;
 
 row.push(field);
 if(row.some(x=>x.trim()!==""))rows.push(row);
+
 return rows;
 }
 
-// UPLOAD
+// -------------------------
+// FILE UPLOAD
+// -------------------------
 
 document.getElementById("csvFile").addEventListener("change",async function(e){
 const file=e.target.files[0];
@@ -442,26 +564,38 @@ try{
 const text=await file.text();
 const parsed=parseCSV(text);
 
-if(parsed.length<2)throw new Error("The CSV has no data rows.");
+if(parsed.length<2){
+throw new Error("The CSV has no data rows.");
+}
 
 headers=parsed[0].map((h,i)=>h.trim()||"Column "+(i+1));
-rawRows=parsed.slice(1).filter(row=>row.some(v=>v.trim()!==""));
+
+rawRows=parsed.slice(1).filter(row=>
+row.some(v=>String(v).trim()!=="")
+);
+
+currentFileName=file.name;
+
+setupCountryColumn();
+
+document.getElementById("dashboard").classList.remove("hidden");
+reprocess();
 
 document.getElementById("fileName").textContent=
 file.name+" · "+rawRows.length+" rows";
 
-setupCountryColumn();
-reprocess();
-
-document.getElementById("dashboard").classList.remove("hidden");
-document.getElementById("status").textContent="File processed successfully.";
+document.getElementById("status").textContent=
+"File processed successfully.";
 
 }catch(err){
-document.getElementById("status").textContent="Error: "+err.message;
+document.getElementById("status").textContent=
+"Error: "+err.message;
 }
 });
 
+// -------------------------
 // COUNTRY COLUMN
+// -------------------------
 
 function setupCountryColumn(){
 const select=document.getElementById("countryColumn");
@@ -470,48 +604,68 @@ select.innerHTML='<option value="-1">No country column</option>';
 headers.forEach((h,i)=>select.add(new Option(h,i)));
 
 const detected=headers.findIndex(h=>/country|nation/i.test(h));
+
 select.value=detected>=0?detected:"-1";
 }
 
 function getCountry(value){
 const v=String(value||"").trim();
-if(!v||/^(unknown|n\/a|na|null|none|-)$/i.test(v))return "Unknown";
+
+if(!v||/^(unknown|n\/a|na|null|none|-)$/i.test(v)){
+return "Unknown";
+}
+
 return v;
 }
 
+// -------------------------
 // EMAIL EXTRACTION
+// -------------------------
 
 function extractEmails(value){
 const matches=String(value||"").match(
-/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g
+/[ a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g
 )||[];
-return matches.map(x=>x.toLowerCase());
+
+return matches.map(x=>x.trim().toLowerCase()).filter(Boolean);
 }
 
 function classifyEmail(email){
 const domain=email.split("@")[1].toLowerCase();
-return FREE_PROVIDERS.has(domain)?"Free-provider email":"Business-domain email";
+
+return FREE_PROVIDERS.has(domain)
+?"Free-provider email"
+:"Business-domain email";
 }
 
-// PROCESS CSV
+// -------------------------
+// PROCESS DATA
+// -------------------------
 
-function reprocess(){
-const countryIndex=Number(document.getElementById("countryColumn").value);
+function reprocess(shouldSave=true){
+const countryIndex=Number(
+document.getElementById("countryColumn").value
+);
+
 const seen=new Set();
 emails=[];
 
 rawRows.forEach((row,index)=>{
-const country=countryIndex<0?"Unknown":getCountry(row[countryIndex]);
+const country=countryIndex<0
+?"Unknown"
+:getCountry(row[countryIndex]);
 
 row.forEach((cell,columnIndex)=>{
 extractEmails(cell).forEach(email=>{
 if(seen.has(email))return;
+
 seen.add(email);
 
 const domain=email.split("@")[1];
 
 emails.push({
-email,domain,
+email,
+domain,
 type:classifyEmail(email),
 country,
 source:headers[columnIndex],
@@ -526,18 +680,29 @@ updateDashboard();
 updateCountryOptions();
 renderEmails();
 renderCountries();
-resetSegments();
+
+if(shouldSave){
+resetSegments(false);
+saveState();
+}
 }
 
+// -------------------------
 // DOMAINS
+// -------------------------
 
 function buildDomains(){
 const map=new Map();
 
 emails.forEach(e=>{
 if(!map.has(e.domain)){
-map.set(e.domain,{domain:e.domain,count:0,countries:new Set()});
+map.set(e.domain,{
+domain:e.domain,
+count:0,
+countries:new Set()
+});
 }
+
 const d=map.get(e.domain);
 d.count++;
 d.countries.add(e.country);
@@ -545,28 +710,46 @@ d.countries.add(e.country);
 
 domains=Array.from(map.values()).sort((a,b)=>b.count-a.count);
 
-document.getElementById("domainTable").innerHTML=domains.map(d=>`
+document.getElementById("domainTable").innerHTML=
+domains.map(d=>`
 <tr>
 <td>${escapeHTML(d.domain)}</td>
 <td>${d.count}</td>
 <td>${escapeHTML([...d.countries].join(", "))}</td>
-</tr>`).join("");
+</tr>
+`).join("");
 }
 
-// STATISTICS
+// -------------------------
+// DASHBOARD
+// -------------------------
 
 function updateDashboard(){
-const business=emails.filter(e=>e.type==="Business-domain email").length;
-const free=emails.filter(e=>e.type==="Free-provider email").length;
-const unknown=emails.filter(e=>e.country==="Unknown").length;
+const business=emails.filter(e=>
+e.type==="Business-domain email").length;
 
-document.getElementById("totalEmails").textContent=emails.length.toLocaleString();
-document.getElementById("businessEmails").textContent=business.toLocaleString();
-document.getElementById("freeEmails").textContent=free.toLocaleString();
-document.getElementById("unknownEmails").textContent=unknown.toLocaleString();
+const free=emails.filter(e=>
+e.type==="Free-provider email").length;
+
+const unknown=emails.filter(e=>
+e.country==="Unknown").length;
+
+document.getElementById("totalEmails").textContent=
+emails.length.toLocaleString();
+
+document.getElementById("businessEmails").textContent=
+business.toLocaleString();
+
+document.getElementById("freeEmails").textContent=
+free.toLocaleString();
+
+document.getElementById("unknownEmails").textContent=
+unknown.toLocaleString();
 }
 
+// -------------------------
 // COUNTRY FILTERS
+// -------------------------
 
 function updateCountryOptions(){
 const countries=[...new Set(emails.map(e=>e.country))]
@@ -577,19 +760,30 @@ const exportSelect=document.getElementById("exportCountry");
 const segmentCountry=document.getElementById("segmentCountry");
 
 const oldFilter=filter.value;
+const oldSegment=segmentCountry.value;
 
 filter.innerHTML='<option value="All">All countries</option>';
+
 countries.forEach(c=>filter.add(new Option(c,c)));
+
 if(countries.includes(oldFilter))filter.value=oldFilter;
 
 exportSelect.innerHTML="";
 countries.forEach(c=>exportSelect.add(new Option(c,c)));
 
-segmentCountry.innerHTML='<option value="All">All countries</option>';
+segmentCountry.innerHTML=
+'<option value="All">All countries</option>';
+
 countries.forEach(c=>segmentCountry.add(new Option(c,c)));
+
+if(countries.includes(oldSegment)){
+segmentCountry.value=oldSegment;
+}
 }
 
+// -------------------------
 // FILTER EMAILS
+// -------------------------
 
 function filteredEmails(){
 const search=document.getElementById("searchInput").value.toLowerCase();
@@ -603,12 +797,15 @@ return emails.filter(e=>
 );
 }
 
+// -------------------------
 // EMAIL TABLE
+// -------------------------
 
 function renderEmails(){
 const data=filteredEmails();
 
-document.getElementById("emailTable").innerHTML=data.map(e=>`
+document.getElementById("emailTable").innerHTML=
+data.map(e=>`
 <tr>
 <td>${escapeHTML(e.email)}</td>
 <td>${escapeHTML(e.domain)}</td>
@@ -620,11 +817,14 @@ ${escapeHTML(e.type)}
 <td class="${e.country==="Unknown"?"unknown":""}">
 ${escapeHTML(e.country)}
 </td>
-</tr>`).join("")||
+</tr>
+`).join("")||
 '<tr><td colspan="4" class="empty">No matching emails found.</td></tr>';
 }
 
+// -------------------------
 // COUNTRY REPORT
+// -------------------------
 
 function renderCountries(){
 const map=new Map();
@@ -633,24 +833,30 @@ emails.forEach(e=>{
 if(!map.has(e.country)){
 map.set(e.country,{total:0,business:0,free:0});
 }
+
 const c=map.get(e.country);
 c.total++;
+
 if(e.type==="Business-domain email")c.business++;
 else c.free++;
 });
 
 document.getElementById("countryTable").innerHTML=
-[...map.entries()].sort((a,b)=>b[1].total-a[1].total)
+[...map.entries()]
+.sort((a,b)=>b[1].total-a[1].total)
 .map(([country,c])=>`
 <tr>
 <td>${escapeHTML(country)}</td>
 <td>${c.total}</td>
 <td>${c.business}</td>
 <td>${c.free}</td>
-</tr>`).join("");
+</tr>
+`).join("");
 }
 
-// EMAIL SEGMENTATION
+// -------------------------
+// GENERATE SEGMENTS
+// -------------------------
 
 function generateSegments(){
 const size=Number(document.getElementById("batchSize").value);
@@ -668,6 +874,7 @@ let selectedEmails=filteredEmails();
 if(country!=="All"){
 selectedEmails=selectedEmails.filter(e=>e.country===country);
 }
+
 if(type!=="All"){
 selectedEmails=selectedEmails.filter(e=>e.type===type);
 }
@@ -677,23 +884,37 @@ alert("No emails match your selected filters.");
 return;
 }
 
+if(segments.length&&!confirm(
+"Generating new segments will replace your existing segment list and its copy history. Continue?"
+)){
+return;
+}
+
 segments=[];
 
 for(let i=0;i<selectedEmails.length;i+=size){
+const number=segments.length+1;
+
 segments.push({
-number:segments.length+1,
-name:"Segment "+(segments.length+1),
-emails:selectedEmails.slice(i,i+size)
+number,
+emails:selectedEmails.slice(i,i+size),
+copied:false,
+copiedAt:null
 });
 }
 
 renderSegments();
+saveState();
 }
 
+// -------------------------
 // DISPLAY SEGMENTS
+// -------------------------
 
 function renderSegments(){
 const total=segments.reduce((sum,s)=>sum+s.emails.length,0);
+const copied=segments.filter(s=>s.copied).length;
+const notCopied=segments.length-copied;
 
 document.getElementById("segmentSummary").innerHTML=`
 <div class="stats">
@@ -706,36 +927,56 @@ document.getElementById("segmentSummary").innerHTML=`
 <small>Total segments</small>
 </div>
 <div class="stat">
-<strong>${segments[0]?.emails.length||0}</strong>
-<small>First segment size</small>
+<strong class="green">${copied}</strong>
+<small>Copied segments</small>
 </div>
 <div class="stat">
-<strong>${segments[segments.length-1]?.emails.length||0}</strong>
-<small>Last segment size</small>
+<strong class="orange">${notCopied}</strong>
+<small>Not copied segments</small>
 </div>
 </div>
-<p class="status">Successfully created ${segments.length} segments.</p>
+<p class="status">
+${copied} copied · ${notCopied} not copied
+</p>
 `;
 
 document.getElementById("segmentResults").innerHTML=
 segments.map(s=>`
 <div class="segment-card">
-<strong class="segment-number">${s.name}</strong>
-<p class="subtitle">${s.emails.length.toLocaleString()} email addresses</p>
+<div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap">
+<strong class="segment-number">Segment ${s.number}</strong>
+
+<span class="copy-status ${s.copied?"copied":"not-copied"}">
+${s.copied?"✓ COPIED":"NOT COPIED"}
+</span>
+</div>
+
+<p class="subtitle">
+${s.emails.length.toLocaleString()} email addresses
+</p>
+
+${s.copied&&s.copiedAt?
+`<small>Copied: ${escapeHTML(new Date(s.copiedAt).toLocaleString())}</small>`:""}
+
 <div class="actions">
 <button onclick="copySegment(${s.number})">
-Copy Segment ${s.number}
+${s.copied?"Copy Again":"Copy Segment "+s.number}
 </button>
+
 <button class="secondary" onclick="viewSegment(${s.number})">
 View Emails
 </button>
 </div>
-</div>`).join("");
+</div>
+`).join("");
 
-document.getElementById("segmentDownloadArea").classList.remove("hidden");
+document.getElementById("segmentDownloadArea")
+.classList.remove("hidden");
 }
 
+// -------------------------
 // COPY ONE SEGMENT
+// -------------------------
 
 async function copySegment(number){
 const segment=segments.find(s=>s.number===number);
@@ -745,31 +986,61 @@ const text=segment.emails.map(e=>e.email).join("\n");
 
 try{
 await copyText(text);
-showCopyStatus("Segment "+number+" copied! "+segment.emails.length+" emails.");
+
+segment.copied=true;
+segment.copiedAt=new Date().toISOString();
+
+renderSegments();
+saveState();
+
+showCopyStatus(
+"Segment "+number+" copied successfully. "+segment.emails.length+" emails."
+);
+
 }catch(error){
-alert("Copy failed. Please open the app using HTTPS and try again.");
+alert("Copy failed. Please use the HTTPS GitHub Pages address and try again.");
 }
 }
 
-// COPY ALL SEGMENTS
+// -------------------------
+// COPY ALL EMAILS
+// -------------------------
 
 async function copyAllEmails(){
-const text=segments.flatMap(s=>s.emails.map(e=>e.email)).join("\n");
-
-if(!text){
+if(!segments.length){
 alert("Generate segments first.");
 return;
 }
 
+const text=segments.flatMap(s=>
+s.emails.map(e=>e.email)
+).join("\n");
+
 try{
 await copyText(text);
-showCopyStatus("All "+text.split("\n").length+" emails copied successfully!");
+
+const now=new Date().toISOString();
+
+segments.forEach(s=>{
+s.copied=true;
+s.copiedAt=now;
+});
+
+renderSegments();
+saveState();
+
+showCopyStatus(
+"All "+text.split("\n").length+" emails copied successfully."
+);
+
 }catch(error){
-alert("Copy failed. Please open the app using HTTPS and try again.");
+alert("Copy failed. Please try again using HTTPS.");
 }
 }
 
-// CLIPBOARD SUPPORT
+// -------------------------
+// CLIPBOARD
+// -------------------------
 
 async function copyText(text){
 if(navigator.clipboard&&window.isSecureContext){
@@ -780,42 +1051,62 @@ const area=document.createElement("textarea");
 area.value=text;
 area.style.position="fixed";
 area.style.opacity="0";
+
 document.body.appendChild(area);
 area.select();
 
 const success=document.execCommand("copy");
 area.remove();
 
-if(!success)throw new Error("Clipboard copy failed");
+if(!success){
+throw new Error("Clipboard copy failed");
+}
 }
 
+// -------------------------
 // COPY FEEDBACK
+// -------------------------
 
 function showCopyStatus(message){
-const status=document.getElementById("status");
-status.textContent=message;
+document.getElementById("status").textContent=message;
 }
 
+// -------------------------
 // VIEW SEGMENT
+// -------------------------
 
 function viewSegment(number){
 const segment=segments.find(s=>s.number===number);
 if(!segment)return;
 
 const list=segment.emails.map(e=>e.email).join("\n");
-alert(segment.name+"\n\n"+segment.emails.length+" emails\n\n"+list);
+
+alert(
+"Segment "+number+
+"\n\n"+segment.emails.length+
+" emails\n\n"+list
+);
 }
 
+// -------------------------
 // CLEAR SEGMENTS
+// -------------------------
 
-function resetSegments(){
+function resetSegments(shouldSave=true){
 segments=[];
+
 document.getElementById("segmentSummary").innerHTML="";
 document.getElementById("segmentResults").innerHTML="";
-document.getElementById("segmentDownloadArea").classList.add("hidden");
+
+document.getElementById("segmentDownloadArea")
+.classList.add("hidden");
+
+if(shouldSave)saveState();
 }
 
-// CSV DOWNLOADS
+// -------------------------
+// CSV DOWNLOAD
+// -------------------------
 
 function csvEscape(value){
 return '"'+String(value??"").replace(/"/g,'""')+'"';
@@ -827,8 +1118,14 @@ alert("There is no data to download.");
 return;
 }
 
-const csv=rows.map(row=>row.map(csvEscape).join(",")).join("\r\n");
-const blob=new Blob(["\uFEFF"+csv],{type:"text/csv;charset=utf-8;"});
+const csv=rows.map(row=>
+row.map(csvEscape).join(",")
+).join("\r\n");
+
+const blob=new Blob(["\uFEFF"+csv],{
+type:"text/csv;charset=utf-8;"
+});
+
 const url=URL.createObjectURL(blob);
 const link=document.createElement("a");
 
@@ -842,37 +1139,57 @@ setTimeout(()=>URL.revokeObjectURL(url),1000);
 function downloadEmails(data,filename){
 const rows=[
 ["Email","Domain","Email type","Country","Source column","CSV row"],
-...data.map(e=>[e.email,e.domain,e.type,e.country,e.source,e.row])
+...data.map(e=>[
+e.email,e.domain,e.type,e.country,e.source,e.row
+])
 ];
+
 downloadCSV(rows,filename);
 }
 
 function downloadDomains(){
 const rows=[
 ["Domain","Email count","Countries"],
-...domains.map(d=>[d.domain,d.count,[...d.countries].join(", ")])
+...domains.map(d=>[
+d.domain,d.count,[...d.countries].join(", ")
+])
 ];
+
 downloadCSV(rows,"email_domains.csv");
 }
 
 function downloadCountry(){
 const country=document.getElementById("exportCountry").value;
+
 const data=emails.filter(e=>e.country===country);
-downloadEmails(data,"emails_"+country.replace(/[^a-z0-9_-]/gi,"_")+".csv");
+
+downloadEmails(
+data,
+"emails_"+country.replace(/[^a-z0-9_-]/gi,"_")+".csv"
+);
 }
 
+// -------------------------
 // HTML ESCAPING
+// -------------------------
 
 function escapeHTML(value){
 return String(value).replace(/[&<>"']/g,c=>({
-"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+"&":"&amp;",
+"<":"&lt;",
+">":"&gt;",
+'"':"&quot;",
+"'":"&#39;"
 })[c]);
 }
 
+// -------------------------
 // TABS
+// -------------------------
 
 function showTab(id,button){
-["emails","domains","countries","segments","downloads"].forEach(tab=>{
+["emails","domains","countries","segments","downloads"]
+.forEach(tab=>{
 document.getElementById(tab).classList.add("hidden");
 });
 
@@ -885,16 +1202,42 @@ b.classList.remove("active");
 button.classList.add("active");
 }
 
+// -------------------------
 // FILTER EVENTS
+// -------------------------
 
-document.getElementById("searchInput").addEventListener("input",renderEmails);
-document.getElementById("typeFilter").addEventListener("change",renderEmails);
-document.getElementById("countryFilter").addEventListener("change",renderEmails);
+document.getElementById("searchInput").addEventListener("input",()=>{
+renderEmails();
+saveState();
+});
 
-// RESET APP
+document.getElementById("typeFilter").addEventListener("change",()=>{
+renderEmails();
+saveState();
+});
+
+document.getElementById("countryFilter").addEventListener("change",()=>{
+renderEmails();
+saveState();
+});
+
+document.getElementById("batchSize").addEventListener("change",saveState);
+
+document.getElementById("segmentCountry").addEventListener("change",saveState);
+document.getElementById("segmentType").addEventListener("change",saveState);
+
+// -------------------------
+// RESET EVERYTHING
+// -------------------------
 
 function resetApp(){
-if(!confirm("Clear the current file and all extracted data?"))return;
+if(!confirm(
+"This will permanently clear your saved CSV data, extracted emails, segments and copy history from this browser. Continue?"
+)){
+return;
+}
+
+localStorage.removeItem(STORAGE_KEY);
 
 rawRows=[];
 headers=[];
@@ -904,9 +1247,24 @@ segments=[];
 
 document.getElementById("csvFile").value="";
 document.getElementById("dashboard").classList.add("hidden");
-document.getElementById("fileName").textContent="No file uploaded yet.";
-document.getElementById("status").textContent="";
+
+document.getElementById("fileName").textContent=
+"No file uploaded yet.";
+
+document.getElementById("status").textContent=
+"All saved data has been reset.";
+
+document.getElementById("storageStatus").textContent=
+"No saved data.";
 }
+
+// -------------------------
+// RESTORE DATA ON OPEN
+// -------------------------
+
+window.addEventListener("DOMContentLoaded",()=>{
+loadState();
+});
 
 </script>
 </body>
