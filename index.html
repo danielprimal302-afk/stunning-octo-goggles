@@ -14,11 +14,12 @@ header{display:flex;justify-content:space-between;align-items:center;gap:15px;ma
 .subtitle{color:var(--muted);font-size:13px;margin-top:7px;line-height:1.5}
 .panel{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px;margin-bottom:18px}
 h2{font-size:17px;margin-top:0}h3{font-size:15px}
-button,input,select{border:1px solid var(--border);border-radius:8px;padding:11px 13px;font-size:13px}
+button,input,select,textarea{border:1px solid var(--border);border-radius:8px;padding:11px 13px;font-size:13px;font-family:inherit}
 button{background:var(--accent);color:white;cursor:pointer;font-weight:bold}
 button:hover{opacity:.85}
 button.secondary{background:#202c43;border:1px solid #405273}
-input,select{background:#0d1629;color:white;width:100%}
+input,select,textarea{background:#0d1629;color:white;width:100%}
+textarea{resize:vertical;min-height:120px}
 label{display:block;color:var(--muted);font-size:12px;margin-bottom:7px}
 input[type=file]{display:none}
 .upload-area{display:block;border:2px dashed #405273;border-radius:12px;padding:30px 15px;text-align:center;cursor:pointer}
@@ -49,6 +50,9 @@ th{color:var(--muted);position:sticky;top:0;background:#172238;z-index:1}
 .badge{font-size:11px;padding:4px 9px;border-radius:20px;background:#253550;color:var(--muted)}
 .progress{height:6px;background:#0d1629;border-radius:4px;overflow:hidden;margin-top:10px}
 .progress > div{height:100%;background:var(--accent);width:0%;transition:width .15s}
+.desc-item{background:#172238;border:1px solid var(--border);border-radius:10px;padding:14px;margin:10px 0}
+.desc-item p{margin:0 0 8px;line-height:1.6;font-size:14px}
+.desc-item small{color:var(--muted);font-size:11px}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 @media(max-width:750px){
 .stats{grid-template-columns:repeat(2,1fr)}
@@ -64,7 +68,7 @@ header{align-items:flex-start;flex-direction:column}
 <header>
 <div>
 <div class="logo">PRIMAL <span>CSV SPLITTER &amp; EMAIL SEGMENTER</span></div>
-<div class="subtitle">Split by domain · Emails-only segmentation · Large file support</div>
+<div class="subtitle">Split by domain · Emails-only segmentation · Store descriptions</div>
 </div>
 <button class="secondary" onclick="resetApp()">Reset App</button>
 </header>
@@ -109,6 +113,7 @@ header{align-items:flex-start;flex-direction:column}
 <button class="active" onclick="showTab('businessTab',this)">Business-domain split</button>
 <button onclick="showTab('freeTab',this)">Free-provider split</button>
 <button onclick="showTab('segmentsTab',this)">Email segments</button>
+<button onclick="showTab('describeTab',this)">Store descriptions</button>
 </div>
 
 <!-- BUSINESS TAB -->
@@ -187,24 +192,65 @@ header{align-items:flex-start;flex-direction:column}
 <div id="segmentResults"></div>
 </div>
 
+<!-- DESCRIBE TAB -->
+<div id="describeTab" class="hidden">
+<h2>Store description generator</h2>
+<p class="subtitle">Map each field to a column. Only fields that exist in the row will be used — missing fields are skipped automatically.</p>
+
+<div class="controls">
+<div><label>Store name column</label><select id="colName"></select></div>
+<div><label>Country column</label><select id="colCountry"></select></div>
+<div><label>Store URL column</label><select id="colUrl"></select></div>
+</div>
+<div class="controls">
+<div><label>"Sells" column (what the store sells)</label><select id="colSells"></select></div>
+<div><label>Extra info column (optional)</label><select id="colExtra"></select></div>
+<div><label>Which split to describe</label>
+<select id="describeSource">
+<option value="business">Business-domain rows</option>
+<option value="free">Free-provider rows</option>
+<option value="all">All rows</option>
+</select>
+</div>
+</div>
+
+<div class="controls">
+<div>
+<label>Template (use {name} {sells} {country} {url} {extra})</label>
+<textarea id="descTemplate">{name} is a store that sells {sells}, it originated in {country}, the store url is {url}.</textarea>
+</div>
+</div>
+
+<div class="actions">
+<button onclick="generateDescriptions()">Generate all descriptions</button>
+<button class="secondary" onclick="clearDescriptions()">Clear</button>
+<button class="secondary" onclick="copyDescriptions()">📋 Copy all</button>
+<button class="secondary" onclick="downloadDescriptions()">⬇ Download CSV</button>
+</div>
+
+<div id="descSummary" style="margin-top:20px"></div>
+<div id="descResults"></div>
+</div>
+
 </section>
 </div>
 
-<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.0</footer>
+<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.1</footer>
 </div>
 
 <script>
 const DB_NAME="PrimalCsvSplitterDB";
 const STORE_NAME="savedData";
 const DB_KEY="main";
-const FALLBACK_KEY="primal_csv_splitter_v8";
+const FALLBACK_KEY="primal_csv_splitter_v81";
 
 let db=null;
 let headers=[];
-let rawRows=[];          // compact: {cells, email, type, country}  — only rows with email kept
+let rawRows=[];          // compact: {cells, email, type, country}
 let currentFileName="Saved CSV data";
 let saveTimer=null;
 let segments=[];
+let descriptions=[];     // {text, email, source}
 let currentPage={business:0,free:0};
 const PAGE_SIZE=100;
 
@@ -240,7 +286,14 @@ countryFilter:document.getElementById("countryFilter").value,
 batchSize:document.getElementById("batchSize").value,
 segmentSource:document.getElementById("segmentSource").value,
 segmentMode:document.getElementById("segmentMode").value,
-segmentSearch:document.getElementById("segmentSearch").value
+segmentSearch:document.getElementById("segmentSearch").value,
+colName:document.getElementById("colName").value,
+colCountry:document.getElementById("colCountry").value,
+colUrl:document.getElementById("colUrl").value,
+colSells:document.getElementById("colSells").value,
+colExtra:document.getElementById("colExtra").value,
+describeSource:document.getElementById("describeSource").value,
+descTemplate:document.getElementById("descTemplate").value
 };
 try{
 if(db){
@@ -292,22 +345,17 @@ return backup?JSON.parse(backup):null;
 }
 
 /* ---------------- STREAMING CSV PARSER ---------------- */
-/* Reads the file with FileReader in slices and yields parsed rows to a callback.
-   This avoids loading the whole file into memory as one string. */
 function streamCSV(file,onHeader,onRow,onDone,onError){
-const CHUNK_SIZE=4*1024*1024; // 4 MB slices
+const CHUNK_SIZE=4*1024*1024;
 let offset=0;
-let leftover="";
 let headerParsed=false;
-let buffer=[];      // incomplete row fields (quoted field can span chunks)
-let field="";
 let row=[];
+let field="";
 let inQuotes=false;
 let rowCount=0;
 
 function parseChunk(text){
 let i=0;
-// seed with leftover from previous chunk
 while(i<text.length){
 const c=text[i];
 if(inQuotes){
@@ -321,7 +369,6 @@ if(c==="\n"||c==="\r"){
 if(c==="\r" && text[i+1]==="\n")i++;
 i++;
 row.push(field);field="";
-// finish row
 if(!headerParsed){
 if(row.some(v=>String(v).trim()!=="")){
 onHeader(row.map((h,idx)=>String(h).trim()||"Column "+(idx+1)));
@@ -332,7 +379,6 @@ row=[];
 if(row.some(v=>String(v).trim()!=="")){
 onRow(row);
 rowCount++;
-if(rowCount%2000===0)postProgress(rowCount);
 }
 row=[];
 }
@@ -340,15 +386,10 @@ continue;
 }
 field+=c;i++;
 }
-// carry trailing field text (may continue in next chunk)
-}
-function postProgress(n){
-self.postMessage?null:null;
 }
 
 function readNext(){
 if(offset>=file.size){
-// flush
 if(field!==""||row.length){
 row.push(field);
 if(!headerParsed){
@@ -366,8 +407,7 @@ return;
 const slice=file.slice(offset,Math.min(offset+CHUNK_SIZE,file.size));
 const reader=new FileReader();
 reader.onload=e=>{
-const text=e.target.result;
-parseChunk(text);
+parseChunk(e.target.result);
 offset+=CHUNK_SIZE;
 setProgress(Math.min(100,Math.round(offset/file.size*100)));
 readNext();
@@ -408,6 +448,7 @@ document.getElementById("status").textContent="Reading and parsing CSV...";
 rawRows=[];
 headers=[];
 segments=[];
+descriptions=[];
 currentPage={business:0,free:0};
 let emailIdxGuess=null;
 let countryIdxGuess=null;
@@ -422,10 +463,7 @@ emailIdxGuess=hdr.findIndex(h=>/e-?mail/i.test(h));
 countryIdxGuess=hdr.findIndex(h=>/country|nation/i.test(h));
 },
 (row)=>{
-if(emailIdx<0 && emailIdxGuess!==null && emailIdxGuess>=0){
-emailIdx=emailIdxGuess;
-}
-// Find email quickly if not set
+if(emailIdx<0 && emailIdxGuess!==null && emailIdxGuess>=0)emailIdx=emailIdxGuess;
 if(emailIdx<0){
 for(let i=0;i<row.length;i++){
 if(extractEmail(row[i])){emailIdx=i;break;}
@@ -433,7 +471,7 @@ if(extractEmail(row[i])){emailIdx=i;break;}
 }
 const rawEmail=emailIdx>=0?row[emailIdx]:"";
 const email=extractEmail(rawEmail);
-if(!email)return; // skip rows with no email
+if(!email)return;
 const padded=[];
 headers.forEach((_,i)=>padded.push(row[i]??""));
 tempRows.push({
@@ -443,7 +481,7 @@ type:classifyEmail(email),
 country:countryIdxGuess>=0?(String(padded[countryIdxGuess]||"").trim()||"Unknown"):"Unknown"
 });
 },
-async (count)=>{
+async ()=>{
 rawRows=tempRows;
 tempRows=null;
 if(!headers.length){
@@ -452,6 +490,7 @@ return;
 }
 setupEmailColumn();
 if(emailIdx>=0)document.getElementById("emailColumn").value=emailIdx;
+setupDescribeColumns();
 buildRowMeta();
 document.getElementById("dashboard").classList.remove("hidden");
 renderAll();
@@ -479,11 +518,8 @@ return headers.findIndex(h=>/country|nation/i.test(h));
 function buildRowMeta(){
 const emailIdx=Number(document.getElementById("emailColumn").value);
 const countryIdx=detectCountryIndex();
-// Only re-read email if the user changed the column (emails already extracted stay)
 rawRows.forEach(row=>{
-if(emailIdx>=0){
-row.email=extractEmail(row.cells[emailIdx])||row.email;
-}
+if(emailIdx>=0)row.email=extractEmail(row.cells[emailIdx])||row.email;
 row.type=classifyEmail(row.email);
 row.country=countryIdx>=0?(String(row.cells[countryIdx]||"").trim()||"Unknown"):"Unknown";
 });
@@ -496,7 +532,6 @@ const country=document.getElementById("countryFilter").value;
 if(!r.email)return false;
 if(country!=="All"&&r.country!==country)return false;
 if(search){
-// fast search across cells
 for(let i=0;i<r.cells.length;i++){
 if(String(r.cells[i]).toLowerCase().includes(search))return true;
 }
@@ -519,7 +554,7 @@ function splitBusiness(){return filteredRows("business")}
 function splitFree(){return filteredRows("free")}
 function splitAll(){return filteredRows("all")}
 
-/* ---------------- RENDERING (paginated) ---------------- */
+/* ---------------- RENDERING ---------------- */
 function renderAll(){
 buildRowMeta();
 updateDashboard();
@@ -529,7 +564,6 @@ currentPage.free=0;
 renderTable("business");
 renderTable("free");
 }
-
 function updateDashboard(){
 let business=0,free=0,noEmail=0;
 for(let i=0;i<rawRows.length;i++){
@@ -545,7 +579,6 @@ document.getElementById("noEmailRows").textContent=noEmail.toLocaleString();
 document.getElementById("businessCountLabel").textContent=splitBusiness().length.toLocaleString()+" rows";
 document.getElementById("freeCountLabel").textContent=splitFree().length.toLocaleString()+" rows";
 }
-
 function updateCountryOptions(){
 const set=new Set();
 for(let i=0;i<rawRows.length;i++){if(rawRows[i].country)set.add(rawRows[i].country)}
@@ -556,7 +589,6 @@ sel.innerHTML='<option value="All">All countries</option>';
 countries.forEach(c=>sel.add(new Option(c,c)));
 if(countries.includes(old))sel.value=old;
 }
-
 function renderTable(which){
 const rows=which==="business"?splitBusiness():splitFree();
 const thead=document.getElementById(which+"Thead");
@@ -585,10 +617,8 @@ renderTable(which);
 function csvEscape(v){return '"'+String(v??"").replace(/"/g,'""')+'"'}
 function downloadCSV(rowsAsArrays,filename){
 if(!rowsAsArrays.length){alert("No data to download.");return}
-// Build blob in chunks to avoid huge string concat issues
-const chunks=[];
-chunks.push("\uFEFF");
-rowsAsArrays.forEach((r,idx)=>{
+const chunks=["\uFEFF"];
+rowsAsArrays.forEach(r=>{
 chunks.push(r.map(csvEscape).join(","));
 chunks.push("\r\n");
 });
@@ -602,31 +632,24 @@ function downloadRows(rows,filename){
 downloadCSV([headers,...rows.map(r=>r.cells)],filename);
 }
 
-/* ---------------- SEGMENTATION (emails/domains only) ---------------- */
+/* ---------------- SEGMENTATION ---------------- */
 function getSegmentSourceRows(){
 const source=document.getElementById("segmentSource").value;
 let rows=source==="business"?splitBusiness():source==="free"?splitFree():splitAll();
 const search=document.getElementById("segmentSearch").value.trim().toLowerCase();
-if(search){
-rows=rows.filter(r=>r.email.includes(search));
-}
+if(search)rows=rows.filter(r=>r.email.includes(search));
 return rows;
 }
 function segmentValues(rows,mode){
 if(mode==="domain"){
 const set=new Set();
-rows.forEach(r=>{
-const d=r.email.split("@")[1];
-if(d)set.add(d);
-});
+rows.forEach(r=>{const d=r.email.split("@")[1];if(d)set.add(d)});
 return [...set];
 }
-// emails only — dedupe emails within a segment for cleanliness
 const set=new Set();
 rows.forEach(r=>set.add(r.email));
 return [...set];
 }
-
 function generateSegments(){
 const size=Number(document.getElementById("batchSize").value);
 if(!Number.isInteger(size)||size<1||size>100000){alert("Enter a valid segment size.");return}
@@ -635,7 +658,6 @@ if(!rows.length){alert("No rows match your filters.");return}
 if(segments.length&&!confirm("This will replace the current segments. Continue?"))return;
 const mode=document.getElementById("segmentMode").value;
 segments=[];
-// Slice rows first, then extract values per segment so segmentation counts rows
 for(let i=0;i<rows.length;i+=size){
 const chunk=rows.slice(i,i+size);
 const values=segmentValues(chunk,mode);
@@ -643,7 +665,6 @@ segments.push({number:segments.length+1,values,copied:false,copiedAt:null});
 }
 renderSegments();
 }
-
 function renderSegments(){
 const total=segments.reduce((s,x)=>s+x.values.length,0);
 const copied=segments.filter(s=>s.copied).length;
@@ -670,17 +691,14 @@ ${s.copied&&s.copiedAt?`<small>Copied on: ${escapeHTML(new Date(s.copiedAt).toLo
 </div>
 `).join("");
 }
-
-function segmentCSVText(s){
-return s.values.join("\r\n")+"\r\n";
-}
+function segmentCSVText(s){return s.values.join("\r\n")+"\r\n"}
 function downloadSegment(n){
 const s=segments.find(x=>x.number===n);
 if(!s)return;
 const blob=new Blob(["\uFEFF"+segmentCSVText(s)],{type:"text/csv;charset=utf-8;"});
 const url=URL.createObjectURL(blob);
 const a=document.createElement("a");
-a.href=url;a.download="segment_"+n+"_"+(document.getElementById("segmentMode").value)+".csv";
+a.href=url;a.download="segment_"+n+"_"+document.getElementById("segmentMode").value+".csv";
 a.click();
 setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
@@ -719,6 +737,139 @@ if(!s)return;
 const preview=s.values.slice(0,50).join("\n");
 alert("Segment "+n+" ("+s.values.length+" values)\n\n"+preview+(s.values.length>50?"\n\n… (truncated preview)":""));
 }
+function resetSegments(){
+if(segments.length&&!confirm("Clear all segments?"))return;
+segments=[];renderSegments();
+}
+
+/* ---------------- STORE DESCRIPTION GENERATOR ---------------- */
+function setupDescribeColumns(){
+// Fill all describe selects from headers with an auto-detect attempt
+const mappings=[
+["colName",/name|store|business|shop|title/i],
+["colCountry",/country|nation/i],
+["colUrl",/url|website|link|site|domain/i],
+["colSells",/sell|product|categor|what|desc|niche|type|goods/i],
+["colExtra",/extra|note|remark|other|info/i]
+];
+mappings.forEach(([id,re])=>{
+const sel=document.getElementById(id);
+sel.innerHTML='<option value="-1">(none)</option>';
+headers.forEach((h,i)=>sel.add(new Option(h,i)));
+const guess=headers.findIndex(h=>re.test(h));
+sel.value=guess>=0?guess:"-1";
+});
+}
+function getMappedField(row,columnId){
+const idx=Number(document.getElementById(columnId).value);
+if(idx<0||!row.cells)return "";
+const v=String(row.cells[idx]??"").trim();
+return v;
+}
+/* Build one description from a row.
+   Rules:
+   - Each placeholder {name} {sells} {country} {url} {extra} is replaced with the field value.
+   - If a field is empty, any clause containing it is removed (not left dangling).
+   - "if it doesn't find the information in the list it won't add it" — a missing
+     field must not appear as literal "{name}" text. We remove any clause with a
+     missing placeholder. */
+function buildDescription(row){
+const template=document.getElementById("descTemplate").value;
+const fields={
+name:getMappedField(row,"colName"),
+country:getMappedField(row,"colCountry"),
+url:getMappedField(row,"colUrl"),
+sells:getMappedField(row,"colSells"),
+extra:getMappedField(row,"colExtra")
+};
+// Split template into clauses by commas and periods (keep the separator)
+const parts=template.split(/([,.;])/);
+let out="";
+for(let i=0;i<parts.length;i++){
+const part=parts[i];
+if(i%2===1){
+// separator char
+// Only add separator if the previous clause has content and next clause will
+out=out.replace(/[,\s]*$/,""); // trim trailing comma/space
+out+=part==="."?".":part===";"?";":",";
+continue;
+}
+let clause=part;
+// Detect placeholders in this clause
+const placeholders=[...clause.matchAll(/\{(\w+)\}/g)];
+let hasMissing=false;
+let hasValid=false;
+for(const ph of placeholders){
+const key=ph[1];
+if(fields[key]&&fields[key]!=="")hasValid=true;
+else hasMissing=true;
+}
+if(hasMissing){
+// "If it doesn't find the information in the list it won't add it"
+// → drop the entire clause
+continue;
+}
+if(hasValid){
+// Fill in
+let filled=clause;
+for(const ph of placeholders){
+filled=filled.replace(new RegExp("\\{"+ph[1]+"\\}","g"),fields[ph[1]]);
+}
+out+=filled;
+}
+}
+// Clean up punctuation
+out=out.replace(/,\s*,/g,",").replace(/\.\s*,/g,",").replace(/\s+/g," ").trim();
+out=out.replace(/^[,\s]+/,"").replace(/[,;]$/,"");
+if(out&&!/[.!?]$/.test(out))out+=".";
+return out;
+}
+
+function generateDescriptions(){
+const source=document.getElementById("describeSource").value;
+const rows=source==="business"?splitBusiness():source==="free"?splitFree():splitAll();
+if(!rows.length){alert("No rows match.");return}
+descriptions=[];
+rows.forEach(r=>{
+const text=buildDescription(r);
+// Only keep descriptions that actually produced something meaningful
+if(text&&text.length>5&&text!==".")descriptions.push({text,email:r.email});
+});
+renderDescriptions();
+}
+function renderDescriptions(){
+const box=document.getElementById("descResults");
+const summary=document.getElementById("descSummary");
+if(!descriptions.length){
+summary.textContent="";box.innerHTML=`<p class="empty">No descriptions generated.</p>`;return;
+}
+summary.innerHTML=`<p class="subtitle">${descriptions.length.toLocaleString()} descriptions generated. Showing first 200.</p>`;
+box.innerHTML=descriptions.slice(0,200).map(d=>`
+<div class="desc-item">
+<p>${escapeHTML(d.text)}</p>
+<small>Email: ${escapeHTML(d.email)}</small>
+</div>
+`).join("");
+}
+function clearDescriptions(){
+descriptions=[];
+renderDescriptions();
+}
+async function copyDescriptions(){
+if(!descriptions.length){alert("Generate descriptions first.");return}
+try{
+await copyText(descriptions.map(d=>d.text).join("\n"));
+alert("All descriptions copied.");
+}catch(e){
+alert("Copy failed.");
+}
+}
+function downloadDescriptions(){
+if(!descriptions.length){alert("Generate descriptions first.");return}
+downloadCSV([["Description","Email"],...descriptions.map(d=>[d.text,d.email])],"store_descriptions.csv");
+}
+
+/* ---------------- MISC ---------------- */
 async function copyText(text){
 if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return}
 const area=document.createElement("textarea");
@@ -727,12 +878,6 @@ document.body.appendChild(area);area.select();
 const ok=document.execCommand("copy");area.remove();
 if(!ok)throw new Error("Copy failed");
 }
-function resetSegments(){
-if(segments.length&&!confirm("Clear all segments?"))return;
-segments=[];renderSegments();
-}
-
-/* ---------------- MISC ---------------- */
 function reprocess(){
 buildRowMeta();
 renderAll();
@@ -742,7 +887,7 @@ function escapeHTML(v){
 return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 }
 function showTab(id,btn){
-["businessTab","freeTab","segmentsTab"].forEach(t=>document.getElementById(t).classList.add("hidden"));
+["businessTab","freeTab","segmentsTab","describeTab"].forEach(t=>document.getElementById(t).classList.add("hidden"));
 document.getElementById(id).classList.remove("hidden");
 document.querySelectorAll(".tabs button").forEach(b=>b.classList.remove("active"));
 btn.classList.add("active");
@@ -758,7 +903,7 @@ document.getElementById("segmentSearch").addEventListener("input",scheduleSave);
 async function resetApp(){
 if(!confirm("This will permanently delete saved data. Continue?"))return;
 clearTimeout(saveTimer);
-rawRows=[];headers=[];segments=[];
+rawRows=[];headers=[];segments=[];descriptions=[];
 try{
 if(db){
 await new Promise((res,rej)=>{
@@ -795,6 +940,14 @@ document.getElementById("segmentSource").value=data.segmentSource||"business";
 document.getElementById("segmentMode").value=data.segmentMode||"email";
 document.getElementById("segmentSearch").value=data.segmentSearch||"";
 document.getElementById("dashboard").classList.remove("hidden");
+setupDescribeColumns();
+document.getElementById("colName").value=data.colName??"-1";
+document.getElementById("colCountry").value=data.colCountry??"-1";
+document.getElementById("colUrl").value=data.colUrl??"-1";
+document.getElementById("colSells").value=data.colSells??"-1";
+document.getElementById("colExtra").value=data.colExtra??"-1";
+document.getElementById("describeSource").value=data.describeSource||"business";
+document.getElementById("descTemplate").value=data.descTemplate||document.getElementById("descTemplate").value;
 buildRowMeta();
 renderAll();
 document.getElementById("searchInput").value=data.searchInput||"";
