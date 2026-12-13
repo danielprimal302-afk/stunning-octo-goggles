@@ -51,8 +51,11 @@ th{color:var(--muted);position:sticky;top:0;background:#172238;z-index:1}
 .progress{height:6px;background:#0d1629;border-radius:4px;overflow:hidden;margin-top:10px}
 .progress > div{height:100%;background:var(--accent);width:0%;transition:width .15s}
 .desc-item{background:#172238;border:1px solid var(--border);border-radius:10px;padding:14px;margin:10px 0}
-.desc-item p{margin:0 0 8px;line-height:1.6;font-size:14px}
-.desc-item small{color:var(--muted);font-size:11px}
+.desc-item p{margin:0 0 10px;line-height:1.6;font-size:14px}
+.desc-item small{color:var(--muted);font-size:11px;display:block;margin-bottom:10px}
+.desc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.desc-row button{padding:7px 11px;font-size:12px}
+.desc-copied{background:#123c32;color:#42d9a0}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 @media(max-width:750px){
 .stats{grid-template-columns:repeat(2,1fr)}
@@ -235,22 +238,22 @@ header{align-items:flex-start;flex-direction:column}
 </section>
 </div>
 
-<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.1</footer>
+<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.2</footer>
 </div>
 
 <script>
 const DB_NAME="PrimalCsvSplitterDB";
 const STORE_NAME="savedData";
 const DB_KEY="main";
-const FALLBACK_KEY="primal_csv_splitter_v81";
+const FALLBACK_KEY="primal_csv_splitter_v82";
 
 let db=null;
 let headers=[];
-let rawRows=[];          // compact: {cells, email, type, country}
+let rawRows=[];
 let currentFileName="Saved CSV data";
 let saveTimer=null;
 let segments=[];
-let descriptions=[];     // {text, email, source}
+let descriptions=[];     // {text, email, source, copied, copiedAt}
 let currentPage={business:0,free:0};
 const PAGE_SIZE=100;
 
@@ -744,7 +747,6 @@ segments=[];renderSegments();
 
 /* ---------------- STORE DESCRIPTION GENERATOR ---------------- */
 function setupDescribeColumns(){
-// Fill all describe selects from headers with an auto-detect attempt
 const mappings=[
 ["colName",/name|store|business|shop|title/i],
 ["colCountry",/country|nation/i],
@@ -763,16 +765,8 @@ sel.value=guess>=0?guess:"-1";
 function getMappedField(row,columnId){
 const idx=Number(document.getElementById(columnId).value);
 if(idx<0||!row.cells)return "";
-const v=String(row.cells[idx]??"").trim();
-return v;
+return String(row.cells[idx]??"").trim();
 }
-/* Build one description from a row.
-   Rules:
-   - Each placeholder {name} {sells} {country} {url} {extra} is replaced with the field value.
-   - If a field is empty, any clause containing it is removed (not left dangling).
-   - "if it doesn't find the information in the list it won't add it" — a missing
-     field must not appear as literal "{name}" text. We remove any clause with a
-     missing placeholder. */
 function buildDescription(row){
 const template=document.getElementById("descTemplate").value;
 const fields={
@@ -782,20 +776,16 @@ url:getMappedField(row,"colUrl"),
 sells:getMappedField(row,"colSells"),
 extra:getMappedField(row,"colExtra")
 };
-// Split template into clauses by commas and periods (keep the separator)
 const parts=template.split(/([,.;])/);
 let out="";
 for(let i=0;i<parts.length;i++){
 const part=parts[i];
 if(i%2===1){
-// separator char
-// Only add separator if the previous clause has content and next clause will
-out=out.replace(/[,\s]*$/,""); // trim trailing comma/space
+out=out.replace(/[,\s]*$/,"");
 out+=part==="."?".":part===";"?";":",";
 continue;
 }
 let clause=part;
-// Detect placeholders in this clause
 const placeholders=[...clause.matchAll(/\{(\w+)\}/g)];
 let hasMissing=false;
 let hasValid=false;
@@ -804,13 +794,8 @@ const key=ph[1];
 if(fields[key]&&fields[key]!=="")hasValid=true;
 else hasMissing=true;
 }
-if(hasMissing){
-// "If it doesn't find the information in the list it won't add it"
-// → drop the entire clause
-continue;
-}
+if(hasMissing)continue;
 if(hasValid){
-// Fill in
 let filled=clause;
 for(const ph of placeholders){
 filled=filled.replace(new RegExp("\\{"+ph[1]+"\\}","g"),fields[ph[1]]);
@@ -818,7 +803,6 @@ filled=filled.replace(new RegExp("\\{"+ph[1]+"\\}","g"),fields[ph[1]]);
 out+=filled;
 }
 }
-// Clean up punctuation
 out=out.replace(/,\s*,/g,",").replace(/\.\s*,/g,",").replace(/\s+/g," ").trim();
 out=out.replace(/^[,\s]+/,"").replace(/[,;]$/,"");
 if(out&&!/[.!?]$/.test(out))out+=".";
@@ -832,8 +816,7 @@ if(!rows.length){alert("No rows match.");return}
 descriptions=[];
 rows.forEach(r=>{
 const text=buildDescription(r);
-// Only keep descriptions that actually produced something meaningful
-if(text&&text.length>5&&text!==".")descriptions.push({text,email:r.email});
+if(text&&text.length>5&&text!==".")descriptions.push({text,email:r.email,copied:false,copiedAt:null});
 });
 renderDescriptions();
 }
@@ -843,13 +826,42 @@ const summary=document.getElementById("descSummary");
 if(!descriptions.length){
 summary.textContent="";box.innerHTML=`<p class="empty">No descriptions generated.</p>`;return;
 }
-summary.innerHTML=`<p class="subtitle">${descriptions.length.toLocaleString()} descriptions generated. Showing first 200.</p>`;
-box.innerHTML=descriptions.slice(0,200).map(d=>`
+const copied=descriptions.filter(d=>d.copied).length;
+summary.innerHTML=`<p class="subtitle">${descriptions.length.toLocaleString()} descriptions generated · ${copied} copied. Showing first 200.</p>`;
+box.innerHTML=descriptions.slice(0,200).map((d,idx)=>`
 <div class="desc-item">
 <p>${escapeHTML(d.text)}</p>
 <small>Email: ${escapeHTML(d.email)}</small>
+<div class="desc-row">
+<button class="${d.copied?"desc-copied":""}" onclick="copyDescription(${idx})">${d.copied?"✓ Copied":"📋 Copy"}</button>
+<button class="secondary" onclick="copyDescriptionText(${idx})">📋 Copy text only</button>
+</div>
 </div>
 `).join("");
+}
+async function copyDescription(idx){
+const d=descriptions[idx];
+if(!d)return;
+try{
+await copyText(d.text);
+d.copied=true;
+d.copiedAt=new Date().toISOString();
+renderDescriptions();
+}catch(e){
+alert("Copy failed. Try hosting on HTTPS.");
+}
+}
+async function copyDescriptionText(idx){
+const d=descriptions[idx];
+if(!d)return;
+try{
+await copyText(d.text);
+d.copied=true;
+d.copiedAt=new Date().toISOString();
+renderDescriptions();
+}catch(e){
+alert("Copy failed.");
+}
 }
 function clearDescriptions(){
 descriptions=[];
@@ -859,6 +871,9 @@ async function copyDescriptions(){
 if(!descriptions.length){alert("Generate descriptions first.");return}
 try{
 await copyText(descriptions.map(d=>d.text).join("\n"));
+const now=new Date().toISOString();
+descriptions.forEach(d=>{d.copied=true;d.copiedAt=now});
+renderDescriptions();
 alert("All descriptions copied.");
 }catch(e){
 alert("Copy failed.");
