@@ -18,6 +18,7 @@ button,input,select,textarea{border:1px solid var(--border);border-radius:8px;pa
 button{background:var(--accent);color:white;cursor:pointer;font-weight:bold}
 button:hover{opacity:.85}
 button.secondary{background:#202c43;border:1px solid #405273}
+button:disabled{opacity:.4;cursor:not-allowed}
 input,select,textarea{background:#0d1629;color:white;width:100%}
 textarea{resize:vertical;min-height:120px}
 label{display:block;color:var(--muted);font-size:12px;margin-bottom:7px}
@@ -51,11 +52,15 @@ th{color:var(--muted);position:sticky;top:0;background:#172238;z-index:1}
 .progress{height:6px;background:#0d1629;border-radius:4px;overflow:hidden;margin-top:10px}
 .progress > div{height:100%;background:var(--accent);width:0%;transition:width .15s}
 .desc-item{background:#172238;border:1px solid var(--border);border-radius:10px;padding:14px;margin:10px 0}
+.desc-head{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px}
+.desc-num{color:var(--blue);font-weight:bold;font-size:13px}
 .desc-item p{margin:0 0 10px;line-height:1.6;font-size:14px}
 .desc-item small{color:var(--muted);font-size:11px;display:block;margin-bottom:10px}
 .desc-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .desc-row button{padding:7px 11px;font-size:12px}
 .desc-copied{background:#123c32;color:#42d9a0}
+.pager{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0;color:var(--muted);font-size:13px}
+.pager button{padding:8px 12px;font-size:12px}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 @media(max-width:750px){
 .stats{grid-template-columns:repeat(2,1fr)}
@@ -232,20 +237,22 @@ header{align-items:flex-start;flex-direction:column}
 </div>
 
 <div id="descSummary" style="margin-top:20px"></div>
+<div id="descPagerTop"></div>
 <div id="descResults"></div>
+<div id="descPagerBottom"></div>
 </div>
 
 </section>
 </div>
 
-<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.2</footer>
+<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.3</footer>
 </div>
 
 <script>
 const DB_NAME="PrimalCsvSplitterDB";
 const STORE_NAME="savedData";
 const DB_KEY="main";
-const FALLBACK_KEY="primal_csv_splitter_v82";
+const FALLBACK_KEY="primal_csv_splitter_v83";
 
 let db=null;
 let headers=[];
@@ -253,7 +260,9 @@ let rawRows=[];
 let currentFileName="Saved CSV data";
 let saveTimer=null;
 let segments=[];
-let descriptions=[];     // {text, email, source, copied, copiedAt}
+let descriptions=[];     // {text, email, copied, copiedAt}
+let descPage=0;
+const DESC_PAGE_SIZE=50;
 let currentPage={business:0,free:0};
 const PAGE_SIZE=100;
 
@@ -452,6 +461,7 @@ rawRows=[];
 headers=[];
 segments=[];
 descriptions=[];
+descPage=0;
 currentPage={business:0,free:0};
 let emailIdxGuess=null;
 let countryIdxGuess=null;
@@ -818,27 +828,68 @@ rows.forEach(r=>{
 const text=buildDescription(r);
 if(text&&text.length>5&&text!==".")descriptions.push({text,email:r.email,copied:false,copiedAt:null});
 });
+descPage=0;
 renderDescriptions();
 }
+
+/* Renders pager + current page of descriptions. Numbering uses the true
+   index (descPage*DESC_PAGE_SIZE + i + 1) so numbers stay consistent
+   across pages. */
 function renderDescriptions(){
 const box=document.getElementById("descResults");
 const summary=document.getElementById("descSummary");
+const pagerTop=document.getElementById("descPagerTop");
+const pagerBottom=document.getElementById("descPagerBottom");
+
 if(!descriptions.length){
-summary.textContent="";box.innerHTML=`<p class="empty">No descriptions generated.</p>`;return;
+summary.textContent="";
+pagerTop.innerHTML="";pagerBottom.innerHTML="";
+box.innerHTML=`<p class="empty">No descriptions generated.</p>`;
+return;
 }
+
+const total=descriptions.length;
+const totalPages=Math.ceil(total/DESC_PAGE_SIZE);
+if(descPage>=totalPages)descPage=totalPages-1;
+const start=descPage*DESC_PAGE_SIZE;
+const end=Math.min(start+DESC_PAGE_SIZE,total);
+const pageItems=descriptions.slice(start,end);
 const copied=descriptions.filter(d=>d.copied).length;
-summary.innerHTML=`<p class="subtitle">${descriptions.length.toLocaleString()} descriptions generated · ${copied} copied. Showing first 200.</p>`;
-box.innerHTML=descriptions.slice(0,200).map((d,idx)=>`
+
+summary.innerHTML=`<p class="subtitle">${total.toLocaleString()} descriptions generated · ${copied} copied. Showing ${start+1}–${end} of ${total.toLocaleString()}.</p>`;
+
+const pagerHTML=`<div class="pager">
+<button class="secondary" onclick="changeDescPage(-1)" ${descPage===0?"disabled":""}>◀ Prev</button>
+<span>Page ${descPage+1} of ${totalPages}</span>
+<button class="secondary" onclick="changeDescPage(1)" ${descPage>=totalPages-1?"disabled":""}>Next ▶</button>
+</div>`;
+pagerTop.innerHTML=pagerHTML;
+pagerBottom.innerHTML=pagerHTML;
+
+box.innerHTML=pageItems.map((d,i)=>{
+const realIndex=start+i;
+return `
 <div class="desc-item">
+<div class="desc-head">
+<span class="desc-num">#${realIndex+1}</span>
+<span class="copy-status ${d.copied?"copied":"not-copied"}">${d.copied?"✓ COPIED":"NOT COPIED"}</span>
+</div>
 <p>${escapeHTML(d.text)}</p>
 <small>Email: ${escapeHTML(d.email)}</small>
 <div class="desc-row">
-<button class="${d.copied?"desc-copied":""}" onclick="copyDescription(${idx})">${d.copied?"✓ Copied":"📋 Copy"}</button>
-<button class="secondary" onclick="copyDescriptionText(${idx})">📋 Copy text only</button>
+<button class="${d.copied?"desc-copied":""}" onclick="copyDescription(${realIndex})">${d.copied?"✓ Copied":"📋 Copy"}</button>
 </div>
 </div>
-`).join("");
+`;
+}).join("");
 }
+
+function changeDescPage(delta){
+const totalPages=Math.ceil(descriptions.length/DESC_PAGE_SIZE);
+descPage=Math.min(Math.max(0,descPage+delta),Math.max(0,totalPages-1));
+renderDescriptions();
+}
+
 async function copyDescription(idx){
 const d=descriptions[idx];
 if(!d)return;
@@ -851,20 +902,9 @@ renderDescriptions();
 alert("Copy failed. Try hosting on HTTPS.");
 }
 }
-async function copyDescriptionText(idx){
-const d=descriptions[idx];
-if(!d)return;
-try{
-await copyText(d.text);
-d.copied=true;
-d.copiedAt=new Date().toISOString();
-renderDescriptions();
-}catch(e){
-alert("Copy failed.");
-}
-}
 function clearDescriptions(){
 descriptions=[];
+descPage=0;
 renderDescriptions();
 }
 async function copyDescriptions(){
@@ -918,7 +958,7 @@ document.getElementById("segmentSearch").addEventListener("input",scheduleSave);
 async function resetApp(){
 if(!confirm("This will permanently delete saved data. Continue?"))return;
 clearTimeout(saveTimer);
-rawRows=[];headers=[];segments=[];descriptions=[];
+rawRows=[];headers=[];segments=[];descriptions=[];descPage=0;
 try{
 if(db){
 await new Promise((res,rej)=>{
