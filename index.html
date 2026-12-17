@@ -61,6 +61,15 @@ th{color:var(--muted);position:sticky;top:0;background:#172238;z-index:1}
 .desc-copied{background:#123c32;color:#42d9a0}
 .pager{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:16px 0;color:var(--muted);font-size:13px}
 .pager button{padding:8px 12px;font-size:12px}
+.group-card{background:#0f1a30;border:1px solid var(--border);border-radius:12px;padding:16px;margin:12px 0}
+.group-head{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:10px;margin-bottom:10px}
+.group-title{color:var(--blue);font-weight:bold}
+.group-body{background:#0d1629;border:1px solid var(--border);border-radius:8px;padding:12px;font-family:monospace;font-size:12px;white-space:pre-wrap;line-height:1.7;max-height:340px;overflow:auto}
+.group-body .grp-store{margin-bottom:10px;padding-bottom:10px;border-bottom:1px dashed #26334b}
+.group-body .grp-store:last-child{border-bottom:none;margin-bottom:0;padding-bottom:0}
+.grp-field{color:var(--muted)}
+.grp-val{color:var(--text)}
+.divider{text-align:center;color:var(--muted);font-size:12px;margin:14px 0}
 footer{text-align:center;color:var(--muted);font-size:12px;padding:20px}
 @media(max-width:750px){
 .stats{grid-template-columns:repeat(2,1fr)}
@@ -76,7 +85,7 @@ header{align-items:flex-start;flex-direction:column}
 <header>
 <div>
 <div class="logo">PRIMAL <span>CSV SPLITTER &amp; EMAIL SEGMENTER</span></div>
-<div class="subtitle">Split by domain · Emails-only segmentation · Store descriptions</div>
+<div class="subtitle">Split by domain · Emails-only segmentation · Store descriptions · Grouped copy</div>
 </div>
 <button class="secondary" onclick="resetApp()">Reset App</button>
 </header>
@@ -240,19 +249,49 @@ header{align-items:flex-start;flex-direction:column}
 <div id="descPagerTop"></div>
 <div id="descResults"></div>
 <div id="descPagerBottom"></div>
+
+<hr style="border-color:var(--border);margin:30px 0">
+
+<h3>Copy grouped (URL + Email + Country + Description)</h3>
+<p class="subtitle">Copy multiple stores at once. Each group contains the number of stores you set. Each store shows its URL, email, country, and description.</p>
+
+<div class="controls">
+<div><label>Stores per group</label><input type="number" id="groupSize" min="1" max="1000" value="10"></div>
+<div><label>Include description in group?</label>
+<select id="groupIncludeDesc">
+<option value="yes">Yes</option>
+<option value="no">No (URL + Email + Country only)</option>
+</select></div>
+<div><label>Group format</label>
+<select id="groupFormat">
+<option value="labeled">Labeled (Store URL: … / Email: …)</option>
+<option value="plain">Plain (one per line: URL | Email | Country)</option>
+</select></div>
+</div>
+
+<div class="actions">
+<button onclick="generateGroups()">Build groups</button>
+<button class="secondary" onclick="copyAllGroups()">📋 Copy all groups</button>
+<button class="secondary" onclick="clearGroups()">Clear groups</button>
+</div>
+
+<div id="groupSummary" style="margin-top:16px"></div>
+<div id="groupPagerTop"></div>
+<div id="groupResults"></div>
+<div id="groupPagerBottom"></div>
 </div>
 
 </section>
 </div>
 
-<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.3</footer>
+<footer>PRIMAL CSV SPLITTER &amp; EMAIL SEGMENTER · VERSION 8.4</footer>
 </div>
 
 <script>
 const DB_NAME="PrimalCsvSplitterDB";
 const STORE_NAME="savedData";
 const DB_KEY="main";
-const FALLBACK_KEY="primal_csv_splitter_v83";
+const FALLBACK_KEY="primal_csv_splitter_v84";
 
 let db=null;
 let headers=[];
@@ -263,6 +302,9 @@ let segments=[];
 let descriptions=[];     // {text, email, copied, copiedAt}
 let descPage=0;
 const DESC_PAGE_SIZE=50;
+let groups=[];           // {number, items:[{url,email,country,description}], copied}
+let groupPage=0;
+const GROUP_PAGE_SIZE=20;
 let currentPage={business:0,free:0};
 const PAGE_SIZE=100;
 
@@ -289,9 +331,7 @@ request.onerror=()=>reject(request.error);
 
 async function saveState(){
 const state={
-rawRows,
-headers,
-currentFileName,
+rawRows,headers,currentFileName,
 emailColumn:document.getElementById("emailColumn").value,
 searchInput:document.getElementById("searchInput").value,
 countryFilter:document.getElementById("countryFilter").value,
@@ -305,7 +345,10 @@ colUrl:document.getElementById("colUrl").value,
 colSells:document.getElementById("colSells").value,
 colExtra:document.getElementById("colExtra").value,
 describeSource:document.getElementById("describeSource").value,
-descTemplate:document.getElementById("descTemplate").value
+descTemplate:document.getElementById("descTemplate").value,
+groupSize:document.getElementById("groupSize").value,
+groupIncludeDesc:document.getElementById("groupIncludeDesc").value,
+groupFormat:document.getElementById("groupFormat").value
 };
 try{
 if(db){
@@ -359,13 +402,7 @@ return backup?JSON.parse(backup):null;
 /* ---------------- STREAMING CSV PARSER ---------------- */
 function streamCSV(file,onHeader,onRow,onDone,onError){
 const CHUNK_SIZE=4*1024*1024;
-let offset=0;
-let headerParsed=false;
-let row=[];
-let field="";
-let inQuotes=false;
-let rowCount=0;
-
+let offset=0,headerParsed=false,row=[],field="",inQuotes=false,rowCount=0;
 function parseChunk(text){
 let i=0;
 while(i<text.length){
@@ -389,8 +426,7 @@ headerParsed=true;
 row=[];
 }else{
 if(row.some(v=>String(v).trim()!=="")){
-onRow(row);
-rowCount++;
+onRow(row);rowCount++;
 }
 row=[];
 }
@@ -399,7 +435,6 @@ continue;
 field+=c;i++;
 }
 }
-
 function readNext(){
 if(offset>=file.size){
 if(field!==""||row.length){
@@ -455,19 +490,9 @@ if(rawRows.length&&!confirm("Uploading a new CSV will replace the current data. 
 event.target.value="";
 return;
 }
-
 document.getElementById("status").textContent="Reading and parsing CSV...";
-rawRows=[];
-headers=[];
-segments=[];
-descriptions=[];
-descPage=0;
-currentPage={business:0,free:0};
-let emailIdxGuess=null;
-let countryIdxGuess=null;
-let emailIdx=-1;
-let tempRows=[];
-
+rawRows=[];headers=[];segments=[];descriptions=[];groups=[];descPage=0;groupPage=0;currentPage={business:0,free:0};
+let emailIdxGuess=null,countryIdxGuess=null,emailIdx=-1,tempRows=[];
 streamCSV(
 file,
 (hdr)=>{
@@ -478,9 +503,7 @@ countryIdxGuess=hdr.findIndex(h=>/country|nation/i.test(h));
 (row)=>{
 if(emailIdx<0 && emailIdxGuess!==null && emailIdxGuess>=0)emailIdx=emailIdxGuess;
 if(emailIdx<0){
-for(let i=0;i<row.length;i++){
-if(extractEmail(row[i])){emailIdx=i;break;}
-}
+for(let i=0;i<row.length;i++){if(extractEmail(row[i])){emailIdx=i;break}}
 }
 const rawEmail=emailIdx>=0?row[emailIdx]:"";
 const email=extractEmail(rawEmail);
@@ -488,15 +511,13 @@ if(!email)return;
 const padded=[];
 headers.forEach((_,i)=>padded.push(row[i]??""));
 tempRows.push({
-cells:padded,
-email,
+cells:padded,email,
 type:classifyEmail(email),
 country:countryIdxGuess>=0?(String(padded[countryIdxGuess]||"").trim()||"Unknown"):"Unknown"
 });
 },
 async ()=>{
-rawRows=tempRows;
-tempRows=null;
+rawRows=tempRows;tempRows=null;
 if(!headers.length){
 document.getElementById("status").textContent="Error: no header row found.";
 return;
@@ -511,9 +532,7 @@ document.getElementById("fileName").textContent=file.name+" · "+rawRows.length+
 document.getElementById("status").textContent="CSV processed successfully ("+rawRows.length+" rows).";
 await saveState();
 },
-(err)=>{
-document.getElementById("status").textContent="Error reading file: "+err.message;
-}
+(err)=>{document.getElementById("status").textContent="Error reading file: "+err.message;}
 );
 });
 
@@ -545,9 +564,7 @@ const country=document.getElementById("countryFilter").value;
 if(!r.email)return false;
 if(country!=="All"&&r.country!==country)return false;
 if(search){
-for(let i=0;i<r.cells.length;i++){
-if(String(r.cells[i]).toLowerCase().includes(search))return true;
-}
+for(let i=0;i<r.cells.length;i++){if(String(r.cells[i]).toLowerCase().includes(search))return true}
 return false;
 }
 return true;
@@ -572,8 +589,7 @@ function renderAll(){
 buildRowMeta();
 updateDashboard();
 updateCountryOptions();
-currentPage.business=0;
-currentPage.free=0;
+currentPage.business=0;currentPage.free=0;
 renderTable("business");
 renderTable("free");
 }
@@ -581,9 +597,7 @@ function updateDashboard(){
 let business=0,free=0,noEmail=0;
 for(let i=0;i<rawRows.length;i++){
 const t=rawRows[i].type;
-if(t==="business")business++;
-else if(t==="free")free++;
-else noEmail++;
+if(t==="business")business++;else if(t==="free")free++;else noEmail++;
 }
 document.getElementById("totalRows").textContent=(business+free).toLocaleString();
 document.getElementById("businessRows").textContent=business.toLocaleString();
@@ -631,19 +645,14 @@ function csvEscape(v){return '"'+String(v??"").replace(/"/g,'""')+'"'}
 function downloadCSV(rowsAsArrays,filename){
 if(!rowsAsArrays.length){alert("No data to download.");return}
 const chunks=["\uFEFF"];
-rowsAsArrays.forEach(r=>{
-chunks.push(r.map(csvEscape).join(","));
-chunks.push("\r\n");
-});
+rowsAsArrays.forEach(r=>{chunks.push(r.map(csvEscape).join(","));chunks.push("\r\n")});
 const blob=new Blob(chunks,{type:"text/csv;charset=utf-8;"});
 const url=URL.createObjectURL(blob);
 const a=document.createElement("a");
 a.href=url;a.download=filename;a.click();
 setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
-function downloadRows(rows,filename){
-downloadCSV([headers,...rows.map(r=>r.cells)],filename);
-}
+function downloadRows(rows,filename){downloadCSV([headers,...rows.map(r=>r.cells)],filename)}
 
 /* ---------------- SEGMENTATION ---------------- */
 function getSegmentSourceRows(){
@@ -724,12 +733,9 @@ const s=segments.find(x=>x.number===n);
 if(!s)return;
 try{
 await copyText(s.values.join("\n"));
-s.copied=true;
-s.copiedAt=new Date().toISOString();
+s.copied=true;s.copiedAt=new Date().toISOString();
 renderSegments();
-}catch(e){
-alert("Copy failed. Try hosting on HTTPS.");
-}
+}catch(e){alert("Copy failed. Try hosting on HTTPS.")}
 }
 async function copyAllSegments(){
 if(!segments.length){alert("Generate segments first.");return}
@@ -740,9 +746,7 @@ const now=new Date().toISOString();
 segments.forEach(s=>{s.copied=true;s.copiedAt=now});
 renderSegments();
 alert("All "+all.length.toLocaleString()+" values copied.");
-}catch(e){
-alert("Copy failed.");
-}
+}catch(e){alert("Copy failed.")}
 }
 function previewSegment(n){
 const s=segments.find(x=>x.number===n);
@@ -797,19 +801,15 @@ continue;
 }
 let clause=part;
 const placeholders=[...clause.matchAll(/\{(\w+)\}/g)];
-let hasMissing=false;
-let hasValid=false;
+let hasMissing=false,hasValid=false;
 for(const ph of placeholders){
 const key=ph[1];
-if(fields[key]&&fields[key]!=="")hasValid=true;
-else hasMissing=true;
+if(fields[key]&&fields[key]!=="")hasValid=true;else hasMissing=true;
 }
 if(hasMissing)continue;
 if(hasValid){
 let filled=clause;
-for(const ph of placeholders){
-filled=filled.replace(new RegExp("\\{"+ph[1]+"\\}","g"),fields[ph[1]]);
-}
+for(const ph of placeholders){filled=filled.replace(new RegExp("\\{"+ph[1]+"\\}","g"),fields[ph[1]])}
 out+=filled;
 }
 }
@@ -832,9 +832,7 @@ descPage=0;
 renderDescriptions();
 }
 
-/* Renders pager + current page of descriptions. Numbering uses the true
-   index (descPage*DESC_PAGE_SIZE + i + 1) so numbers stay consistent
-   across pages. */
+/* Renders pager + current page of descriptions. */
 function renderDescriptions(){
 const box=document.getElementById("descResults");
 const summary=document.getElementById("descSummary");
@@ -895,16 +893,12 @@ const d=descriptions[idx];
 if(!d)return;
 try{
 await copyText(d.text);
-d.copied=true;
-d.copiedAt=new Date().toISOString();
+d.copied=true;d.copiedAt=new Date().toISOString();
 renderDescriptions();
-}catch(e){
-alert("Copy failed. Try hosting on HTTPS.");
-}
+}catch(e){alert("Copy failed. Try hosting on HTTPS.")}
 }
 function clearDescriptions(){
-descriptions=[];
-descPage=0;
+descriptions=[];descPage=0;
 renderDescriptions();
 }
 async function copyDescriptions(){
@@ -915,13 +909,141 @@ const now=new Date().toISOString();
 descriptions.forEach(d=>{d.copied=true;d.copiedAt=now});
 renderDescriptions();
 alert("All descriptions copied.");
-}catch(e){
-alert("Copy failed.");
-}
+}catch(e){alert("Copy failed.")}
 }
 function downloadDescriptions(){
 if(!descriptions.length){alert("Generate descriptions first.");return}
 downloadCSV([["Description","Email"],...descriptions.map(d=>[d.text,d.email])],"store_descriptions.csv");
+}
+
+/* ---------------- GROUPED COPY (URL + Email + Country + Description) ---------------- */
+function getGroupItems(){
+/* Build the list of stores with URL, email, country, description.
+   Uses the same source and mapped columns as the description generator. */
+const source=document.getElementById("describeSource").value;
+const rows=source==="business"?splitBusiness():source==="free"?splitFree():splitAll();
+const items=[];
+rows.forEach(r=>{
+const url=getMappedField(r,"colUrl");
+const email=r.email||getMappedField(r,"colEmail")||"";
+const country=getMappedField(r,"colCountry")||r.country||"";
+const desc=buildDescription(r);
+if(!email&&!url)return; // skip rows with nothing useful
+items.push({url,email,country,description:desc});
+});
+return items;
+}
+function buildGroupText(g){
+const includeDesc=document.getElementById("groupIncludeDesc").value==="yes";
+const format=document.getElementById("groupFormat").value;
+if(format==="plain"){
+return g.items.map((it,i)=>{
+const parts=[it.url||"",it.email||"",it.country||""];
+if(includeDesc&&it.description)parts.push(it.description);
+return (i+1)+". "+parts.filter(Boolean).join(" | ");
+}).join("\n");
+}
+// labeled format
+return g.items.map((it,i)=>{
+const lines=[];
+lines.push(`#${i+1}`);
+if(it.url)lines.push(`Store URL: ${it.url}`);
+if(it.email)lines.push(`Email: ${it.email}`);
+if(it.country)lines.push(`Country: ${it.country}`);
+if(includeDesc&&it.description)lines.push(`Description: ${it.description}`);
+return lines.join("\n");
+}).join("\n\n");
+}
+function generateGroups(){
+const size=Number(document.getElementById("groupSize").value);
+if(!Number.isInteger(size)||size<1||size>1000){alert("Enter a valid group size (1–1000).");return}
+const items=getGroupItems();
+if(!items.length){alert("No store data available. Upload a CSV and map the columns first.");return}
+groups=[];
+for(let i=0;i<items.length;i+=size){
+const chunk=items.slice(i,i+size);
+groups.push({number:groups.length+1,items:chunk,copied:false,copiedAt:null});
+}
+groupPage=0;
+renderGroups();
+}
+function renderGroups(){
+const summary=document.getElementById("groupSummary");
+const box=document.getElementById("groupResults");
+const pagerTop=document.getElementById("groupPagerTop");
+const pagerBottom=document.getElementById("groupPagerBottom");
+
+if(!groups.length){
+summary.innerHTML="";
+pagerTop.innerHTML="";pagerBottom.innerHTML="";
+box.innerHTML=`<p class="empty">No groups built yet. Click "Build groups".</p>`;
+return;
+}
+
+const totalStores=groups.reduce((s,g)=>s+g.items.length,0);
+const copied=groups.filter(g=>g.copied).length;
+const totalPages=Math.ceil(groups.length/GROUP_PAGE_SIZE);
+if(groupPage>=totalPages)groupPage=totalPages-1;
+const start=groupPage*GROUP_PAGE_SIZE;
+const end=Math.min(start+GROUP_PAGE_SIZE,groups.length);
+const pageGroups=groups.slice(start,end);
+
+summary.innerHTML=`<p class="subtitle">${groups.length} groups · ${totalStores.toLocaleString()} stores · ${copied} group(s) copied. Showing groups ${start+1}–${end} of ${groups.length}.</p>`;
+
+const pagerHTML=`<div class="pager">
+<button class="secondary" onclick="changeGroupPage(-1)" ${groupPage===0?"disabled":""}>◀ Prev</button>
+<span>Page ${groupPage+1} of ${totalPages}</span>
+<button class="secondary" onclick="changeGroupPage(1)" ${groupPage>=totalPages-1?"disabled":""}>Next ▶</button>
+</div>`;
+pagerTop.innerHTML=pagerHTML;
+pagerBottom.innerHTML=pagerHTML;
+
+box.innerHTML=pageGroups.map((g,gi)=>{
+const realIndex=start+gi;
+const text=buildGroupText(g);
+return `
+<div class="group-card">
+<div class="group-head">
+<span class="group-title">Group ${g.number}</span>
+<span class="copy-status ${g.copied?"copied":"not-copied"}">${g.copied?"✓ COPIED":"NOT COPIED"}</span>
+</div>
+<p class="subtitle">${g.items.length} store(s) in this group</p>
+<div class="group-body">${escapeHTML(text)}</div>
+<div class="actions">
+<button class="${g.copied?"desc-copied":""}" onclick="copyGroup(${realIndex})">${g.copied?"✓ Copied":"📋 Copy group"}</button>
+</div>
+</div>
+`;
+}).join("");
+}
+function changeGroupPage(delta){
+const totalPages=Math.ceil(groups.length/GROUP_PAGE_SIZE);
+groupPage=Math.min(Math.max(0,groupPage+delta),Math.max(0,totalPages-1));
+renderGroups();
+}
+async function copyGroup(idx){
+const g=groups[idx];
+if(!g)return;
+try{
+await copyText(buildGroupText(g));
+g.copied=true;g.copiedAt=new Date().toISOString();
+renderGroups();
+}catch(e){alert("Copy failed. Try hosting on HTTPS.")}
+}
+async function copyAllGroups(){
+if(!groups.length){alert("Build groups first.");return}
+const text=groups.map((g,i)=>`===== GROUP ${g.number} =====\n${buildGroupText(g)}`).join("\n\n");
+try{
+await copyText(text);
+const now=new Date().toISOString();
+groups.forEach(g=>{g.copied=true;g.copiedAt=now});
+renderGroups();
+alert("All "+groups.length+" groups copied.");
+}catch(e){alert("Copy failed.")}
+}
+function clearGroups(){
+groups=[];groupPage=0;
+renderGroups();
 }
 
 /* ---------------- MISC ---------------- */
@@ -934,9 +1056,7 @@ const ok=document.execCommand("copy");area.remove();
 if(!ok)throw new Error("Copy failed");
 }
 function reprocess(){
-buildRowMeta();
-renderAll();
-saveState();
+buildRowMeta();renderAll();saveState();
 }
 function escapeHTML(v){
 return String(v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
@@ -954,11 +1074,14 @@ document.getElementById("batchSize").addEventListener("change",scheduleSave);
 document.getElementById("segmentSource").addEventListener("change",scheduleSave);
 document.getElementById("segmentMode").addEventListener("change",scheduleSave);
 document.getElementById("segmentSearch").addEventListener("input",scheduleSave);
+document.getElementById("groupSize").addEventListener("change",scheduleSave);
+document.getElementById("groupIncludeDesc").addEventListener("change",scheduleSave);
+document.getElementById("groupFormat").addEventListener("change",scheduleSave);
 
 async function resetApp(){
 if(!confirm("This will permanently delete saved data. Continue?"))return;
 clearTimeout(saveTimer);
-rawRows=[];headers=[];segments=[];descriptions=[];descPage=0;
+rawRows=[];headers=[];segments=[];descriptions=[];groups=[];descPage=0;groupPage=0;
 try{
 if(db){
 await new Promise((res,rej)=>{
@@ -1003,6 +1126,9 @@ document.getElementById("colSells").value=data.colSells??"-1";
 document.getElementById("colExtra").value=data.colExtra??"-1";
 document.getElementById("describeSource").value=data.describeSource||"business";
 document.getElementById("descTemplate").value=data.descTemplate||document.getElementById("descTemplate").value;
+document.getElementById("groupSize").value=data.groupSize||10;
+document.getElementById("groupIncludeDesc").value=data.groupIncludeDesc||"yes";
+document.getElementById("groupFormat").value=data.groupFormat||"labeled";
 buildRowMeta();
 renderAll();
 document.getElementById("searchInput").value=data.searchInput||"";
